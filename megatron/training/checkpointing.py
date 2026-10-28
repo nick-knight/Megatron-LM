@@ -825,11 +825,15 @@ def _default_site_checkpoint_groups(
 ):
     """Use site-local groups for torch_dist when the caller supplied no checkpoint group."""
     effective_format = args.ckpt_format if ckpt_format is None else ckpt_format
-    if checkpoint_group is not None or effective_format != 'torch_dist':
+    if checkpoint_group is not None:
         return checkpoint_group, parallelization_group
     site_group = mpu.get_site_group(check_initialized=False)
     if site_group is None:
         return checkpoint_group, parallelization_group
+    if effective_format != 'torch_dist':
+        raise ValueError(
+            f'--site-id checkpointing requires --ckpt-format torch_dist; got {effective_format!r}'
+        )
     if parallelization_group is None:
         kind = (
             args.ckpt_fully_parallel_load_process_group
