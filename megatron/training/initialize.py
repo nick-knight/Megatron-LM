@@ -596,11 +596,14 @@ def _initialize_distributed(get_embedding_ranks, get_position_embedding_ranks, s
             )
             return pg_collection
 
-    if getattr(args, 'site_id', None) is not None:
-        mpu.initialize_site_parallel(
-            args.site_id,
-            require_complete_optimizer_instances=cfg.ddp.use_distributed_optimizer,
-        )
+    # Every rank participates so mixed --site-id opt-in is rejected collectively.
+    # When all IDs are absent, no site groups or locality checks are created.
+    mpu.initialize_site_parallel(
+        getattr(args, 'site_id', None),
+        require_complete_optimizer_instances=(
+            cfg.ddp.use_distributed_optimizer
+        ),
+    )
 
 
 def _init_autoresume():
