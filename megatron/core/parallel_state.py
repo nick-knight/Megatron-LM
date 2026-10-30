@@ -165,6 +165,7 @@ _HIERARCHICAL_CONTEXT_PARALLEL_GROUPS = None
 _DYNAMIC_DP_CP_GROUPS = {}
 # Cartesian TP x dynamic-DP-CP groups used for sequence-parallel CP layout conversion.
 _DYNAMIC_TENSOR_DATA_CONTEXT_PARALLEL_GROUPS = {}
+_DYNAMIC_CONTEXT_PARALLEL_ENABLED = False
 
 # Full data-parallel groups: span every distinct-data rank
 # (size = replicate_DP x gtp_remat). Used for data distribution (batch split, num-microbatches,
@@ -1260,6 +1261,8 @@ def initialize_model_parallel(
         if "NCCL_COLLNET_ENABLE" in os.environ:
             del os.environ["NCCL_COLLNET_ENABLE"]
 
+    global _DYNAMIC_CONTEXT_PARALLEL_ENABLED
+    _DYNAMIC_CONTEXT_PARALLEL_ENABLED = dynamic_context_parallel
     if dynamic_context_parallel:
         global _DYNAMIC_DP_CP_GROUPS
         global _DYNAMIC_TENSOR_DATA_CONTEXT_PARALLEL_GROUPS
@@ -3157,6 +3160,8 @@ def initialize_site_parallel(
     nonnegative ID. Sites may contain arbitrary rank sets, provided the constructed
     model, context, and expert parallel groups remain within sites. Distributed
     optimizer sharding groups and instances must also remain within sites when used.
+    Dynamic CP is unsupported with explicit site placement until its scheduling
+    domain can be restricted to a site.
 
     One bootstrap exchange registers IDs and process-group membership. Local set
     comparisons then validate the actual groups without per-axis collectives or
@@ -3190,13 +3195,6 @@ def initialize_site_parallel(
             "context-parallel groups": _CONTEXT_PARALLEL_GROUP,
             "expert model-parallel groups": _EXPERT_TENSOR_MODEL_PIPELINE_PARALLEL_GROUP_WITH_EGTP,
         }
-        if _DYNAMIC_DP_CP_GROUPS:
-            # Dynamic CP slices this DPxCP parent, rather than the static CP
-            # group. The parent itself is selectable, so checking it covers all
-            # candidate subgroups without depending on rank numbering.
-            locality_groups["dynamic context-parallel groups"] = _DYNAMIC_DP_CP_GROUPS[
-                max(_DYNAMIC_DP_CP_GROUPS)
-            ]
         if require_complete_optimizer_instances:
             locality_groups.update(
                 {
@@ -3219,7 +3217,15 @@ def initialize_site_parallel(
     world_size = torch.distributed.get_world_size()
     site_rows = [None] * world_size
     torch.distributed.all_gather_object(
-        site_rows, (site_id, require_complete_optimizer_instances, ready, local, locality_groups)
+        site_rows,
+        (
+            site_id,
+            require_complete_optimizer_instances,
+            ready,
+            local,
+            locality_groups,
+            _DYNAMIC_CONTEXT_PARALLEL_ENABLED,
+        ),
     )
     site_ids = [row[0] for row in site_rows]
     if all(value is None for value in site_ids):
@@ -3232,6 +3238,13 @@ def initialize_site_parallel(
         raise ValueError("Distributed-optimizer placement requirements must match on every rank")
     if not all(row[2] for row in site_rows):
         raise RuntimeError("Site groups require initialized model-parallel groups on every rank")
+    if any(row[5] for row in site_rows):
+        # Direct Core callers can bypass training argument validation. Reject the
+        # unsupported mode explicitly before doing any group-locality validation.
+        raise ValueError(
+            "Site placement with dynamic context parallelism requires site-restricted "
+            "domains, which are not yet supported"
+        )
 
     site_ranks = {
         value: tuple(index for index, rank_site in enumerate(site_ids) if rank_site == value)
@@ -3519,6 +3532,8 @@ def destroy_model_parallel() -> None:
 
     global _DYNAMIC_DP_CP_GROUPS
     _DYNAMIC_DP_CP_GROUPS = {}
+    global _DYNAMIC_CONTEXT_PARALLEL_ENABLED
+    _DYNAMIC_CONTEXT_PARALLEL_ENABLED = False
 
     global _DYNAMIC_TENSOR_DATA_CONTEXT_PARALLEL_GROUPS
     _DYNAMIC_TENSOR_DATA_CONTEXT_PARALLEL_GROUPS = {}

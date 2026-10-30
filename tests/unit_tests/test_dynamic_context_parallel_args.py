@@ -102,3 +102,26 @@ def test_static_packed_graph_prerequisites_are_preserved(
     )
     with pytest.raises(AssertionError, match="Scheduler CUDA graphs require one"):
         validate_args(args)
+
+
+@pytest.mark.parametrize("mode", ["hybrid_context_parallel", "dynamic_context_parallel"])
+@pytest.mark.parametrize("site_id", [0, 7])
+def test_site_placement_rejects_dynamic_context_parallel_before_grid_setup(
+    monkeypatch, mode, site_id
+):
+    args = _dynamic_cp_args(monkeypatch, dynamic_context_parallel=False, site_id=site_id)
+    setattr(args, mode, True)
+    with pytest.raises(ValueError, match="requires site-restricted domains"):
+        validate_args(args)
+
+
+def test_site_placement_with_static_context_parallel_validates(monkeypatch):
+    args = _dynamic_cp_args(monkeypatch, dynamic_context_parallel=False, site_id=0)
+    validate_args(args)
+    assert args.site_id == 0
+
+
+def test_site_placement_from_defaults_rejects_dynamic_context_parallel(monkeypatch):
+    args = _dynamic_cp_args(monkeypatch)
+    with pytest.raises(ValueError, match="requires site-restricted domains"):
+        validate_args(args, defaults={"site_id": 0})
