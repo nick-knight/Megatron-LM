@@ -403,6 +403,8 @@ def test_entry_points_build_the_dataset_config_pretrain_gpt_built(
         # mode the loop read from the arguments travels on the SFT section.
         assert actual.packed_sequence_length == expected.sequence_length
         assert actual.sft_loss_log_mode == args.sft_loss_log_mode
+    assert actual.train_data_down_sampling_seed == args.train_data_down_sampling_seed
+    names = [name for name in names if name != "train_data_down_sampling_seed"]
     assert _signature(actual, names) == _signature(expected, names)
     if entry_point == "prepare_cache":
         return
@@ -446,7 +448,12 @@ def test_fields_the_legacy_factories_left_out_are_forwarded(monkeypatch, corpus,
         actual = _entry_point(entry_point).core_gpt_dataset_config_from_args(args)
     else:
         _, actual, _ = _ready(cfg).builder_inputs()
-    names = [f.name for f in fields(actual) if f.name not in ("tokenizer", *SFT_ONLY_FIELDS)]
+    assert actual.train_data_down_sampling_seed == args.train_data_down_sampling_seed
+    names = [
+        f.name
+        for f in fields(actual)
+        if f.name not in ("tokenizer", "train_data_down_sampling_seed", *SFT_ONLY_FIELDS)
+    ]
     changed = {name for name in names if getattr(actual, name) != getattr(own, name)}
     if entry_point == "hybrid_flex":
         assert changed - set(LAYOUT_FIELDS) == (LEGACY_OMISSIONS[entry_point] & set(names))
