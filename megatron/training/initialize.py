@@ -598,10 +598,11 @@ def _initialize_distributed(get_embedding_ranks, get_position_embedding_ranks, s
 
     # Every rank participates so mixed --site-id opt-in is rejected collectively.
     # When all IDs are absent, no site groups or locality checks are created.
+    site_ddp_config = getattr(cfg, 'ddp', None)
     mpu.initialize_site_parallel(
         getattr(args, 'site_id', None),
         require_complete_optimizer_instances=(
-            cfg.ddp.use_distributed_optimizer
+            getattr(site_ddp_config, 'use_distributed_optimizer', False)
         ),
     )
 
