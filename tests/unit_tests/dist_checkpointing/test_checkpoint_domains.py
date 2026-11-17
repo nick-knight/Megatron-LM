@@ -29,7 +29,7 @@ from tests.unit_tests.dist_checkpointing import (
     init_checkpointing_mock_args,
     setup_model_and_optimizer,
 )
-from tests.unit_tests.test_utilities import Utils
+from tests.unit_tests.test_utilities import Utils, sync_checkpoint_config
 
 
 def _wait_for_marker(marker):
@@ -184,8 +184,12 @@ def test_site_local_distributed_optimizer_instances(tmp_path_dist_ckpt, run_conf
     if Utils.world_size < 4 or Utils.world_size % 2:
         pytest.skip("Requires an even world size of at least four ranks")
     Utils.initialize_model_parallel(1, 1, num_distributed_optimizer_instances=2)
-    model_a, optimizer_a = setup_model_and_optimizer(seed=1, tp=1, pp=1)
-    model_b, optimizer_b = setup_model_and_optimizer(seed=2, tp=1, pp=1)
+    model_a, optimizer_a = setup_model_and_optimizer(
+        seed=1, tp=1, pp=1, num_distributed_optimizer_instances=2
+    )
+    model_b, optimizer_b = setup_model_and_optimizer(
+        seed=2, tp=1, pp=1, num_distributed_optimizer_instances=2
+    )
 
     group_size = Utils.world_size // 2
     groups = [
@@ -254,6 +258,7 @@ def test_site_local_distributed_optimizer_instances(tmp_path_dist_ckpt, run_conf
         args.world_size = Utils.world_size
         args.data_parallel_size = Utils.world_size
         args.save_tokenizer_assets = False
+        sync_checkpoint_config(args)
         with mock.patch('megatron.training.checkpointing.get_args', new=lambda: args):
             save_checkpoint(
                 1,
