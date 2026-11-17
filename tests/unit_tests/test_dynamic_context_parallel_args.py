@@ -14,7 +14,6 @@ import torch
 
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.training.arguments import core_transformer_config_from_args, parse_args, validate_args
-
 from megatron.training.yaml_arguments import validate_yaml
 
 _GUARD = "Dynamic context parallelism not supported with CUDA Graph"

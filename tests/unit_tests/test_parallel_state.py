@@ -352,16 +352,13 @@ def test_site_groups_reject_split_activation_groups(axis):
 
 
 @pytest.mark.parametrize("minimum_cp_size", [1, 8])
-@pytest.mark.parametrize("deprecated_alias", [False, True])
-def test_site_groups_reject_dynamic_cp_configuration(minimum_cp_size, deprecated_alias):
+def test_site_groups_reject_dynamic_cp_configuration(minimum_cp_size):
     if world_size != 8:
         pytest.skip("Test requires eight ranks")
 
     try:
         Utils.initialize_model_parallel(
-            hybrid_context_parallel=deprecated_alias,
-            dynamic_context_parallel=not deprecated_alias,
-            min_dynamic_context_parallel_size=minimum_cp_size,
+            dynamic_context_parallel=True, min_dynamic_context_parallel_size=minimum_cp_size
         )
         with pytest.raises(ValueError, match="requires site-restricted domains"):
             # Explicit site placement is unsupported even in a one-site dry run.
