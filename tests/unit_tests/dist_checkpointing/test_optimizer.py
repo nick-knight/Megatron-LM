@@ -1955,6 +1955,7 @@ class TestCheckpointParameterIdentity:
         """Reuse GDP metadata for FP32 masters/moments, including padding-only ranks."""
         from megatron.core.ssm.gated_delta_product import _gtp_split_tensor_factory
 
+        Utils.initialize_distributed()
         rank = torch.distributed.get_rank()
         if torch.distributed.get_world_size() % gtp_size:
             pytest.skip(f"Requires a multiple of {gtp_size} ranks")
