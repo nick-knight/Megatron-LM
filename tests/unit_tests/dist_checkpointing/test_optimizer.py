@@ -1947,6 +1947,83 @@ class TestOptimizerResharding:
 
 @pytest.mark.launch_on_gb200
 class TestCheckpointParameterIdentity:
+    @pytest.mark.parametrize("gtp_size, real_rows", [(2, 7), (4, 9)])
+    @pytest.mark.parametrize("converted_payload", [False, True])
+    def test_gdp_fully_reshardable_roundtrip(
+        self, tmp_path_dist_ckpt, gtp_size, real_rows, converted_payload
+    ):
+        """Reuse GDP metadata for FP32 masters/moments, including padding-only ranks."""
+        from megatron.core.ssm.gated_delta_product import _gtp_split_tensor_factory
+
+        rank = torch.distributed.get_rank()
+        if torch.distributed.get_world_size() % gtp_size:
+            pytest.skip(f"Requires a multiple of {gtp_size} ranks")
+        gtp_rank = rank % gtp_size
+        local_rows = 4
+        valid_rows = max(0, min(local_rows, real_rows - gtp_rank * local_rows))
+        device = torch.device("cuda", torch.cuda.current_device())
+        param = torch.nn.Parameter(
+            (torch.arange(8, device=device).reshape(4, 2) + 8 * gtp_rank).to(torch.bfloat16)
+        )
+        original = param.detach().clone()
+        expected_model = original.clone()
+        expected_model[valid_rows:].zero_()
+        # These fractions cannot survive an unintended BF16 conversion.
+        states = {
+            name: torch.arange(8, device=device).float() * scale + 0.12345
+            for name, scale in (
+                ("fp32_param", 1.2345),
+                ("exp_avg", 0.0012345),
+                ("exp_avg_sq", 100.012345),
+            )
+        }
+        expected_states = {name: value.reshape(4, 2).clone() for name, value in states.items()}
+        for value in expected_states.values():
+            value[valid_rows:].zero_()
+
+        def state_dict(is_loading=False):
+            payload = param
+            if converted_payload:
+                # Exercise the explicit identity used by native-FP8 checkpoint conversion
+                # without needing a quantized kernel in this metadata regression.
+                payload = param.detach().clone()
+                set_checkpoint_parameter_id(payload, param)
+            entry = ShardedTensor.from_rank_offsets(
+                "mixer.in_proj.weight",
+                payload,
+                (0, gtp_rank, gtp_size),
+                replica_id=rank // gtp_size,
+            )
+            factory = _gtp_split_tensor_factory(
+                entry, [3, real_rows - 3], ["first", "second"], gtp_rank, 0, 1
+            )
+            assert get_checkpoint_parameter_id(factory.data) == id(param)
+            # Only DP gathering is replaced; execute the real optimizer metadata builder
+            # and the real distributed checkpoint save/load and factory merge below.
+            optimizer = SimpleNamespace(
+                get_parameter_state_dp_zero=lambda **kwargs: {0: {torch.float32: states}},
+                gbuf_ranges=[{torch.float32: {}}],
+                buffers=[SimpleNamespace(buckets=[], param_index_map={param: (0, 8, 0)})],
+            )
+            optimizer_state = DistributedOptimizer.sharded_param_state_fully_reshardable(
+                optimizer, {"weight": factory}, is_loading=is_loading, metadata={}
+            )
+            return {"model": factory, "optimizer": optimizer_state}
+
+        with TempNamedDir(tmp_path_dist_ckpt / "gdp_fully_reshardable", sync=True) as path:
+            save(state_dict(), path)
+            with torch.no_grad():
+                param.fill_(-999)
+                for value in states.values():
+                    value.fill_(float("nan"))
+            restored = load(state_dict(is_loading=True), path)
+        assert restored["model"].dtype == torch.bfloat16
+        torch.testing.assert_close(restored["model"], expected_model, rtol=0, atol=0)
+        for name, expected in expected_states.items():
+            actual = restored["optimizer"][0][name]
+            assert actual.dtype == torch.float32
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
     @pytest.mark.parametrize("factory", [False, True])
     def test_optimizer_maps_original_parameter_and_keeps_moment_dtype(self, factory):
         param = torch.nn.Parameter(torch.ones(2, 4))
@@ -2098,7 +2175,7 @@ class TestCheckpointParameterIdentity:
         converted = payload.float()
         set_checkpoint_parameter_id(converted, payload)
         assert get_checkpoint_parameter_id(converted) == id(param)
-        # GDP uses a fresh view to keep its semantic factory out of optimizer matching.
+        # Unregistered tensor views must not acquire another tensor's parameter identity.
         view = payload.view_as(payload)
         assert get_checkpoint_parameter_id(view) == id(view)
         assert get_checkpoint_parameter_id(param) == id(param)

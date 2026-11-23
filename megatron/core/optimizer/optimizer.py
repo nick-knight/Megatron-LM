@@ -1136,7 +1136,7 @@ def _strip_module_prefix(name: str) -> str:
 def _backfill_gtp_sharded_param_map(
     id_to_sharded_param_map: dict, float16_groups, model_sharded_state_dict=None
 ) -> None:
-    """Backfill the optimizer id->ShardedTensor map with GTP_remat shards it is missing (in place).
+    """Select legacy per-shard GTP optimizer metadata (in place).
 
     WHAT: ``get_param_id_to_sharded_param_map`` matches an optimizer param to its model
     ShardedTensor by object identity (``id(model_entry.data) == id(optim_param)``). Two GTP_remat
@@ -1146,8 +1146,8 @@ def _backfill_gtp_sharded_param_map(
          to the live FP8 param, so the model's OWN entry is reused here (identity first, tagged
          ``_debug_name`` second) -- preserving its full offsets (expert axes included) and
          replica_id.
-      2. Gathered+split factory params (Mamba ``in_proj``): the model entry exposes the *gathered*
-         tensor, so nothing matches the per-shard GTP param. Rebuild the same per-shard
+      2. Gathered factory params (Mamba ``in_proj``), or explicitly marked canonical split
+         factories (GDP ``in_proj``). Rebuild the same legacy per-shard
          ShardedTensor every other GTP_remat weight gets. The rebuild is NOT expert-parallel
          aware (no expert offsets/replica), so expert params must resolve via case 1; refuse
          loudly instead of writing colliding shards across EP groups.
@@ -1155,9 +1155,9 @@ def _backfill_gtp_sharded_param_map(
     WHEN: only the distributed-Muon path reaches here. ``LayerWiseDistributedOptimizer`` keeps such
     matrix params whole and routes them through this ``Float16OptimizerWithFloat16Params``.
     Distributed Adam uses its own ``DistributedOptimizer.sharded_state_dict`` (flat-buffer path)
-    and is unaffected.
+    and can reuse the canonical model factory instead.
 
-    No-op when GTP is unavailable or when every param already matched.
+    No-op when GTP is unavailable or every param already has compatible metadata.
     """
     try:
         from megatron.core.tensor_parallel.gtp_api import (
@@ -1167,11 +1167,20 @@ def _backfill_gtp_sharded_param_map(
     except ImportError:
         return  # GTP not built in -- nothing to backfill.
 
+    from megatron.core.tensor_parallel.gtp_ckpt_util import GTPSplitTensorFactory
+
+    # A marked factory now matches by identity, but adopting it here would change existing
+    # Float16/Muon checkpoint keys and padded shard shapes. Other factories retain their
+    # existing behavior (in particular, GTP SwiGLU factories must not be rebuilt).
     # is_gtp_param matches both the legacy BF16 slice params and native-FP8 GTP params.
     unmatched = [
         (param_id, p)
         for param_id, p in enumerate(chain.from_iterable(float16_groups))
-        if param_id not in id_to_sharded_param_map and is_gtp_param(p)
+        if (
+            param_id not in id_to_sharded_param_map
+            or isinstance(id_to_sharded_param_map[param_id], GTPSplitTensorFactory)
+        )
+        and is_gtp_param(p)
     ]
     if not unmatched:
         return
@@ -1185,7 +1194,7 @@ def _backfill_gtp_sharded_param_map(
     if model_sharded_state_dict is not None:
         for entry in nested_values(model_sharded_state_dict):
             src = getattr(getattr(entry, 'data', None), '_gtp_dequant_src', None)
-            if src is not None:
+            if src is not None and isinstance(entry, ShardedTensor):
                 src_id_to_entry[id(src)] = entry
             key = getattr(entry, 'key', None)
             if key is not None:

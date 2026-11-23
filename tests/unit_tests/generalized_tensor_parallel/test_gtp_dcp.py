@@ -1672,12 +1672,9 @@ def _worker_gdp_inproj_cross_gtp_load(rank, world_size, ckpt_base):
 def _worker_gdp_inproj_optim_param_map(rank, world_size, port):
     """GDP ``in_proj`` must survive the optimizer id->ShardedTensor match (Muon path, §1.6).
 
-    Same gap as the Mamba case (``_worker_mamba_inproj_optim_param_map``): the model entry for
-    ``in_proj`` is a split factory, which deliberately does not id-match the per-shard GTP
-    optimizer param, so ``get_param_id_to_sharded_param_map`` drops it -> KeyError in
-    ``Float16OptimizerWithFloat16Params.sharded_state_dict``. Unlike that test, this one drives the
-    real production backfill (``_backfill_gtp_sharded_param_map``) rather than reproducing its
-    rebuild, so it also pins that GDP takes the per-shard rebuild branch, not the EP refusal.
+    GDP's canonical factory now matches the live parameter for DistributedOptimizer. The
+    legacy Float16/Muon path must explicitly select its old per-shard representation instead.
+    Drive the production backfill and pin that it rebuilds rather than changing that layout.
     """
     from megatron.core.dist_checkpointing.optimizer import (
         get_param_id_to_sharded_param_map,
@@ -1702,12 +1699,11 @@ def _worker_gdp_inproj_optim_param_map(rank, world_size, port):
         metadata = {'dp_cp_group': pg.dp_cp_gtp_remat}
         model_sd = mixer.sharded_state_dict(prefix='mixer.', metadata=metadata)
 
-        # The gap: the split factory does not id-match the per-shard optimizer param.
+        # Canonical metadata must now match for the flat-buffer DistributedOptimizer.
         id_map = get_param_id_to_sharded_param_map(model_sd, [in_proj_w])
-        assert 0 not in id_map, "expected in_proj to be MISSING from the id map (the KeyError gap)"
+        assert id_map[0] is model_sd['mixer.in_proj.weight']
 
-        # The production backfill must fill it via the per-shard rebuild. An expert-parallel param
-        # would raise instead; in_proj is dense, so it must rebuild cleanly.
+        # The same legacy backfill must select the old layout, even though identity matched.
         _backfill_gtp_sharded_param_map(id_map, [[in_proj_w]], model_sd)
         assert 0 in id_map, "backfill did not restore in_proj"
         entry = id_map[0]
