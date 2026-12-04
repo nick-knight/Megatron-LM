@@ -74,7 +74,7 @@ pytestmark = pytest.mark.usefixtures("run_config")
 
 
 @pytest.mark.parametrize("mismatch", ["none", "sites", "within_site"])
-def test_site_resume_agreement(mismatch):
+def test_site_resume_agreement(mismatch, monkeypatch):
     from megatron.training import checkpointing
 
     Utils.initialize_distributed()
@@ -85,6 +85,7 @@ def test_site_resume_agreement(mismatch):
         dist.new_group(ranks=list(range(start, start + group_size))) for start in (0, group_size)
     ]
     group = groups[Utils.rank // group_size]
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: group)
     iteration = 3
     if mismatch == "sites" and Utils.rank >= group_size:
         iteration = 7
@@ -113,6 +114,7 @@ def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args,
     args.load = "unused"
     args.ckpt_format = "torch_dist"
     args.auto_detect_ckpt_format = True
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: group)
     monkeypatch.setattr(checkpointing, "get_args", lambda: args)
     monkeypatch.setattr(
         checkpointing, "_default_site_checkpoint_groups", lambda *a, **kw: (group, None)
@@ -126,6 +128,19 @@ def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args,
 
     with pytest.raises(RuntimeError, match="same checkpoint format and iteration"):
         load_checkpoint([], None, None)
+
+
+def test_explicit_checkpoint_domain_does_not_require_site_agreement(monkeypatch):
+    from megatron.training import checkpointing
+
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: None)
+    monkeypatch.setattr(checkpointing.torch.distributed, "is_initialized", lambda: True)
+
+    def unexpected_collective(*args, **kwargs):
+        pytest.fail("Independent checkpoint domains must not enter a world collective")
+
+    monkeypatch.setattr(checkpointing.torch.distributed, "all_gather_object", unexpected_collective)
+    checkpointing._validate_site_resume_agreement(object(), "selection", (3, False))
 
 
 @pytest.mark.parametrize("requested_step", [0, 100])
@@ -150,7 +165,8 @@ def test_ckpt_step_overrides_newer_nonpersistent_checkpoint(monkeypatch, request
     loaded_iteration = mock.Mock()
     monkeypatch.setattr(checkpointing, "set_loaded_iteration", loaded_iteration)
 
-    checkpointing._load_base_checkpoint("checkpoint_root", args, rank0=True)
+    checkpoint = sync_checkpoint_config(args)
+    checkpointing._load_base_checkpoint("checkpoint_root", args, rank0=True, checkpoint=checkpoint)
     persistent_load.assert_called_once()
     nonpersistent_load.assert_not_called()
     loaded_iteration.assert_called_once_with(requested_step)
@@ -1297,7 +1313,9 @@ def test_independent_training_checkpoint_domains(
                 pytest.fail(f"Checkpoint domain did not finish independently: {path.name}")
             time.sleep(0.1)
 
-    if domain_id == 1:
+    # Explicit domains remain independently callable. Registered sites instead
+    # restore one shared step and enter the resume agreement together.
+    if domain_id == 1 and not automatic_site_id:
         wait_for(first_done)
 
     checkpoint_dir = tmp_path_dist_ckpt / f"training_domain_{fully_parallel}_{domain_id}"
@@ -1343,7 +1361,7 @@ def test_independent_training_checkpoint_domains(
         parameter.data.fill_(domain_id + 1)
     torch.manual_seed(1000 + Utils.rank)
     expected_rng = torch.get_rng_state().clone()
-    iteration = 3 if domain_id == 0 else 7
+    iteration = 3 if automatic_site_id or domain_id == 0 else 7
     data_iterator = SimpleNamespace(
         iterable=SimpleNamespace(save_state=lambda: {"rank": Utils.rank, "iteration": iteration})
     )
@@ -1390,7 +1408,7 @@ def test_independent_training_checkpoint_domains(
 
     if local_rank == 0:
         (first_done if domain_id == 0 else second_done).touch()
-    if domain_id == 0:
+    if domain_id == 0 and not automatic_site_id:
         wait_for(second_done)
 
 

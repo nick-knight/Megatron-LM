@@ -853,6 +853,11 @@ def _validate_site_resume_agreement(checkpoint_group, phase, state):
     """
     if checkpoint_group is None or not torch.distributed.is_initialized():
         return
+    # Explicit checkpoint domains can be operated independently, including at
+    # different times. Only registered sites participate in one shared training
+    # trajectory and therefore require a world-wide resume preflight.
+    if mpu.get_site_group(check_initialized=False) is None:
+        return
     if torch.distributed.get_world_size(group=checkpoint_group) == torch.distributed.get_world_size():
         return
 
