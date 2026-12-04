@@ -49,7 +49,7 @@ except ImportError:
 from megatron.core import parallel_state as mpu
 from megatron.core.msc_utils import MultiStorageClientFeature, maybe_msc
 from megatron.training import get_train_state
-from megatron.training.global_vars import get_run_config
+from megatron.training.global_vars import get_run_config, is_run_config_initialized
 
 if TYPE_CHECKING:
     from megatron.core.datasets.gpt_dataset import GPTDatasetConfig
@@ -259,14 +259,39 @@ def get_consumed_train_samples() -> int:
     return get_train_state().consumed_train_samples
 
 
+def _reject_downsampled_train_blend(blend_per_split: list[tuple | None] | None) -> None:
+    """Reject subsets that the cached-logits identity format cannot represent."""
+    train_blend = None if blend_per_split is None else blend_per_split[0]
+    if (
+        train_blend is not None
+        and len(train_blend) == 3
+        and any(probability < 1.0 for probability in train_blend[2])
+    ):
+        raise ValueError(
+            "Cached-logits distillation does not support training-data downsampling; "
+            "all train probabilities must be 1.0."
+        )
+
+
+def validate_cached_logits_dataset() -> None:
+    """Reject unsupported training subsets even when cached-logits hash checks are disabled."""
+    # Standalone tar inspection has no training dataset to validate.
+    if not is_run_config_initialized():
+        return
+    dataset = getattr(getattr(get_run_config(), "data", None), "dataset", None)
+    if dataset is not None:
+        _reject_downsampled_train_blend(dataset.blend_per_split)
+
+
 def _blend_identifiers(dataset: "GPTDatasetConfig") -> Dict[str, Any]:
     """Build a path-agnostic representation of the training data blend."""
     blend, blend_per_split = dataset.blend, dataset.blend_per_split
+    _reject_downsampled_train_blend(blend_per_split)
 
-    def _normalise(blend_tuple) -> Optional[List[List[Any]]]:
+    def _normalise(blend_tuple) -> list[list[Any]] | None:
         if blend_tuple is None:
             return None
-        prefixes, weights = blend_tuple
+        prefixes, weights = blend_tuple[:2]
         if weights is None:
             weights = [1.0] * len(prefixes)
         return [
