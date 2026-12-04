@@ -152,7 +152,9 @@ def set_checkpoint_version(value):
         # changed optimizer key spelling), so a process that loads both a 3.0 teacher and a
         # 3.1 student still agrees on the weight layout and must be allowed.
         versions_match = value is not None and int(_CHECKPOINT_VERSION) == int(value)
-        assert versions_match, f'checkpoint versions do not match: {_CHECKPOINT_VERSION} vs {value}'
+        assert versions_match, (
+            f'checkpoint versions do not match: {_CHECKPOINT_VERSION} vs {value}'
+        )
     _CHECKPOINT_VERSION = value
 
 
@@ -225,9 +227,7 @@ def _read_checkpoint_run_config(state_dict, checkpoint_name, ckpt_type) -> Optio
         read_run_config,
     )
 
-    config_filename = get_checkpoint_run_config_filename(
-        _checkpoint_dir(checkpoint_name, ckpt_type)
-    )
+    config_filename = get_checkpoint_run_config_filename(_checkpoint_dir(checkpoint_name, ckpt_type))
     if maybe_msc.os.path.exists(config_filename):
         return read_run_config(config_filename)
     return None
@@ -382,9 +382,7 @@ def check_checkpoint_args(
             if checkpoint_value is _MISSING_CONFIG_VALUE:
                 checkpoint_value = getattr(checkpoint_args, arg_name, default)
             args_value = getattr(
-                cfg.model.transformer.wide_residual,
-                arg_name.removeprefix('wide_residual_'),
-                default,
+                cfg.model.transformer.wide_residual, arg_name.removeprefix('wide_residual_'), default
             )
             assert checkpoint_value == args_value, (
                 f'{arg_name} value from checkpoint ({checkpoint_value}) is not equal to '
@@ -408,11 +406,7 @@ def check_checkpoint_args(
     ):
         _compare('global_batch_size', config_section='train')
     if get_checkpoint_version() < 3.0:
-        _compare(
-            'tensor_model_parallel_size',
-            old_arg_name='model_parallel_size',
-            config_section='model.transformer',
-        )
+        _compare('tensor_model_parallel_size', old_arg_name='model_parallel_size', config_section='model.transformer')
     if get_checkpoint_version() >= 3.0 and not use_dist_ckpt:
         _compare('tensor_model_parallel_size', config_section='model.transformer')
         _compare('pipeline_model_parallel_size', config_section='model.transformer')
@@ -1081,9 +1075,7 @@ def save_checkpoint(
         checkpoint_train_state = copy.deepcopy(train_state)
         checkpoint_train_state.iteration = iteration
         checkpoint_train_state.release = release
-        checkpoint_train_state.num_floating_point_operations_so_far = (
-            num_floating_point_operations_so_far
-        )
+        checkpoint_train_state.num_floating_point_operations_so_far = num_floating_point_operations_so_far
         train_state_dict = checkpoint_train_state.state_dict()
 
     # Collect args, model, RNG.
@@ -1108,9 +1100,7 @@ def save_checkpoint(
                 )
         else:
             sharded_sd_metadata = None
-        with _otel_managed_span(
-            'checkpoint', 'megatron.checkpoint.save.state_dict', is_goodput_span=True
-        ):
+        with _otel_managed_span('checkpoint', 'megatron.checkpoint.save.state_dict', is_goodput_span=True):
             state_dict = generate_state_dict(
                 args,
                 model,
@@ -1221,9 +1211,7 @@ def save_checkpoint(
             logger.debug(
                 f'rank: {rank}, takes {end_ckpt - start_ckpt} to prepare state dict for ckpt '
             )
-            with _otel_managed_span(
-                'checkpoint', 'megatron.checkpoint.save.io_write', is_goodput_span=True
-            ):
+            with _otel_managed_span('checkpoint', 'megatron.checkpoint.save.io_write', is_goodput_span=True):
                 async_save_request = dist_checkpointing.save(
                     state_dict,
                     checkpoint_name,
@@ -1245,9 +1233,7 @@ def save_checkpoint(
                 ensure_directory_exists(checkpoint_name, check_parent=False)
 
             if ckpt_format == 'fsdp_dtensor':
-                state_dict = preprocess_fsdp_dtensor_state_dict(
-                    cfg.model.transformer, state_dict, model[0]
-                )
+                state_dict = preprocess_fsdp_dtensor_state_dict(cfg.model.transformer, state_dict, model[0])
 
             if checkpoint.async_save:
                 from nvidia_resiliency_ext.checkpointing.async_ckpt.filesystem_async import (
@@ -1427,7 +1413,10 @@ def save_checkpoint(
                             prev_iteration = int(f.read().strip())
                 # Save run_config.yaml
                 checkpoint_name = get_checkpoint_name(
-                    save_dir, release=release, iteration=iteration, return_base_dir=True
+                    save_dir,
+                    release=release,
+                    iteration=iteration,
+                    return_base_dir=True,
                 )
                 from megatron.training.utils.checkpoint_utils import (
                     get_checkpoint_run_config_filename,
@@ -1448,9 +1437,7 @@ def save_checkpoint(
                     run_config.to_yaml(run_config_filename, checkpoint=save_policy)
 
                 train_state_local_filename = get_checkpoint_train_state_filename(checkpoint_name)
-                train_state_global_filename = get_checkpoint_train_state_filename(
-                    save_dir, prefix=_TRACKER_PREFIX
-                )
+                train_state_global_filename = get_checkpoint_train_state_filename(save_dir, prefix=_TRACKER_PREFIX)
 
                 if train_state_dict is not None:
                     if MultiStorageClientFeature.is_enabled():
@@ -1520,7 +1507,9 @@ def save_checkpoint(
             iter_finalize_fn()
 
     # Additional callback for one_logger (last rank)
-    if not skip_weight_ckpt and (not torch.distributed.is_initialized() or is_last_rank()):
+    if not skip_weight_ckpt and (
+        not torch.distributed.is_initialized() or is_last_rank()
+    ):
 
         def onelogger_finalize_fn():
             on_save_checkpoint_success(productive_metrics, checkpoint.async_save)
@@ -1569,11 +1558,8 @@ def save_checkpoint(
                     tracker_filename = get_checkpoint_tracker_filename(save_root)
                     with maybe_msc.open(tracker_filename, 'w') as f:
                         f.write(str(iteration))
-                    print(
-                        f"  recorded logits-dump progress: iteration "
-                        f"{iteration} to {tracker_filename}",
-                        flush=True,
-                    )
+                    print(f"  recorded logits-dump progress: iteration "
+                          f"{iteration} to {tracker_filename}", flush=True)
 
                 logits_finalize_fns.append(progress_finalize_fn)
             async_logits_request = AsyncRequest(
@@ -1653,8 +1639,8 @@ def save_tokenizer_assets(
 
     try:
         # Check if MultiStorageClient is enabled
-        if MultiStorageClientFeature.is_enabled():
-            msc = MultiStorageClientFeature.import_package()
+        if MultiStorageClientFeature .is_enabled():
+            msc = MultiStorageClientFeature .import_package()
             checkpoint_path_obj = msc.Path(checkpoint_path)
             tokenizer_dir = checkpoint_path_obj / "tokenizer"
             tokenizer_dir.mkdir(parents=True, exist_ok=True)
@@ -1674,14 +1660,10 @@ def save_tokenizer_assets(
                 with tempfile.TemporaryDirectory() as tmp_dir:
                     if hasattr(tokenizer, "save_pretrained"):
                         tokenizer.save_pretrained(tmp_dir)
-                    elif hasattr(tokenizer, "_tokenizer") and hasattr(
-                        tokenizer._tokenizer, "save_pretrained"
-                    ):
+                    elif hasattr(tokenizer, "_tokenizer") and hasattr(tokenizer._tokenizer, "save_pretrained"):
                         tokenizer._tokenizer.save_pretrained(tmp_dir)
                     else:
-                        logger.debug(
-                            f"{tokenizer_type} does not support save_pretrained(), skipping tokenizer save"
-                        )
+                        logger.debug(f"{tokenizer_type} does not support save_pretrained(), skipping tokenizer save")
                         return
 
                     logger.debug(f"Saving {tokenizer_type} files to {tokenizer_dir}")
@@ -1696,9 +1678,7 @@ def save_tokenizer_assets(
                 logger.debug(f"Saving {tokenizer_type} files to {tokenizer_dir}")
                 if hasattr(tokenizer, "save_pretrained"):
                     tokenizer.save_pretrained(tokenizer_dir)
-                elif hasattr(tokenizer, "_tokenizer") and hasattr(
-                    tokenizer._tokenizer, "save_pretrained"
-                ):
+                elif hasattr(tokenizer, "_tokenizer") and hasattr(tokenizer._tokenizer, "save_pretrained"):
                     tokenizer._tokenizer.save_pretrained(tokenizer_dir)
             return
 
@@ -1718,11 +1698,7 @@ def save_tokenizer_assets(
                 resolved_path = resolve_path(config.merge_file)
                 files_to_copy.append(("merge_file", resolved_path, "merges.txt"))
 
-        elif tokenizer_type in (
-            "SentencePieceTokenizer",
-            "GPTSentencePieceTokenizer",
-            "Llama2Tokenizer",
-        ):
+        elif tokenizer_type in ("SentencePieceTokenizer", "GPTSentencePieceTokenizer", "Llama2Tokenizer"):
             if config.tokenizer_model:
                 resolved_path = resolve_path(config.tokenizer_model)
                 files_to_copy.append(("tokenizer_model", resolved_path, "tokenizer.model"))
@@ -1778,7 +1754,11 @@ def _should_delete_previous_checkpoint(
 
 
 @_disable_gc()
-def _async_delete_checkpoint_impl(save_path, iteration_to_delete, log_progress=False):
+def _async_delete_checkpoint_impl(
+    save_path,
+    iteration_to_delete,
+    log_progress=False,
+):
     """Module-level function for async checkpoint deletion.
 
     Args:
@@ -1897,18 +1877,14 @@ def maybe_save_dataloader_state(
 
     # Save dataloader state for each data parallel rank only once.
     first_rank = (
-        (
-            get_pg_rank(pp_group) == 0
-            if pp_group is not None
-            else mpu.is_pipeline_first_stage(ignore_virtual=True)
-        )
-        and (
-            get_pg_rank(tp_group) == 0
-            if tp_group is not None
-            else mpu.get_tensor_model_parallel_rank() == 0
-        )
-        and is_first_cp_rank
-    )
+        get_pg_rank(pp_group) == 0
+        if pp_group is not None
+        else mpu.is_pipeline_first_stage(ignore_virtual=True)
+    ) and (
+        get_pg_rank(tp_group) == 0
+        if tp_group is not None
+        else mpu.get_tensor_model_parallel_rank() == 0
+    ) and is_first_cp_rank
     if not first_rank:
         return
 
@@ -2195,7 +2171,10 @@ def preprocess_fsdp_dtensor_state_dict(config, raw_state_dict, model):
         if 'optimizer' in state_dict:
             state_dict['optimizer'] = optimizer_state_dict
 
-    if config.gated_linear_unit and config.activation_func is torch.nn.functional.silu:
+    if (
+        config.gated_linear_unit
+        and config.activation_func is torch.nn.functional.silu
+    ):
         apply(handle_swiglu_in_state_dict)
     # Split a fused MLA q/kv down-projection (mla_down_proj_fusion) back into the unfused
     # layout used on disk. No-op for unfused models.
@@ -2289,9 +2268,7 @@ def fix_query_key_value_ordering(model, checkpoint_version):
 
 
 def _get_non_persistent_iteration(
-    non_persistent_global_dir,
-    checkpoint: CheckpointConfig,
-    checkpointing_context=None,
+    non_persistent_global_dir, checkpoint: CheckpointConfig, checkpointing_context=None,
     checkpoint_group=None,
 ):
     if checkpoint.non_persistent_ckpt_type is None:
@@ -2551,10 +2528,7 @@ def _load_base_checkpoint(
         else os.path.join(load_dir, _NON_PERSISTENT_CKPT_SUBDIR)
     )
     non_persistent_iteration = _get_non_persistent_iteration(
-        non_persistent_global_dir,
-        checkpoint,
-        checkpointing_context,
-        checkpoint_group=checkpoint_group,
+        non_persistent_global_dir, checkpoint, checkpointing_context, checkpoint_group=checkpoint_group
     )
     iteration, release, tracker_filename = _resolve_load_iteration(
         load_dir, ckpt_step=checkpoint.ckpt_step, checkpoint_group=checkpoint_group
@@ -2608,7 +2582,9 @@ def _load_base_checkpoint(
 
     # Determine the type of the checkpoint on disk.
     checkpoint_name = get_checkpoint_name(load_dir, iteration, release, return_base_dir=True)
-    ckpt_format = _get_checkpoint_format(checkpoint_name, use_megatron_fsdp=use_megatron_fsdp)
+    ckpt_format = _get_checkpoint_format(
+        checkpoint_name, use_megatron_fsdp=use_megatron_fsdp
+    )
 
     if not rank0:
         dist_infix = 'distributed ' if ckpt_format == 'torch_dist' else ''
@@ -2765,10 +2741,7 @@ def load_args_from_checkpoint(args, load_arg='load', checkpointing_context=None)
     # Parse time: no run config is registered yet, the load policy comes from the arguments.
     checkpoint = checkpoint_config_from_args(args)
     state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint(
-        load_dir,
-        args,
-        rank0=True,
-        checkpointing_context=checkpointing_context,
+        load_dir, args, rank0=True, checkpointing_context=checkpointing_context,
         checkpoint=checkpoint,
         use_megatron_fsdp=getattr(args, "use_megatron_fsdp", False),
     )
@@ -3196,7 +3169,9 @@ def load_checkpoint(
     model = unwrap_model(ddp_model)
     # Inference has no training wrapper, but can still load an MFSDP checkpoint.
     use_megatron_fsdp = (
-        cfg.ddp.use_megatron_fsdp if hasattr(cfg, "ddp") else load_format == "fsdp_dtensor"
+        cfg.ddp.use_megatron_fsdp
+        if hasattr(cfg, "ddp")
+        else load_format == "fsdp_dtensor"
     )
     quantized_params = (
         cfg.ddp.fp8_param_gather or cfg.ddp.fp4_param_gather
@@ -3211,9 +3186,7 @@ def load_checkpoint(
     state_dict = None
     release = False
     if checkpoint.auto_detect_ckpt_format or ckpt_format in ('torch_dist', 'fsdp_dtensor'):
-        with _otel_managed_span(
-            'load_checkpoint', 'megatron.checkpoint.load.io_read', is_goodput_span=True
-        ):
+        with _otel_managed_span('load_checkpoint', 'megatron.checkpoint.load.io_read', is_goodput_span=True):
             state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint(
                 load_dir,
                 args,
@@ -3257,8 +3230,7 @@ def load_checkpoint(
     checkpoint_config_read = state_dict is not None
     checkpoint_config = (
         _read_checkpoint_run_config(state_dict, checkpoint_name, ckpt_type)
-        if checkpoint_config_read
-        else None
+        if checkpoint_config_read else None
     )
     checkpoint_model = (checkpoint_config or {}).get('model')
     ignore_rng_state = False
@@ -3294,11 +3266,7 @@ def load_checkpoint(
     # optimizer state that can be retargeted from GPTModel to HybridModel.
     gpt_compat_layer_maps, gpt_compat_load_optim = (
         _maybe_setup_gpt_to_hybrid_load(
-            args,
-            ckpt_args,
-            model,
-            load_optim=load_optim,
-            saved_save_optim=saved.save_optim,
+            args, ckpt_args, model, load_optim=load_optim, saved_save_optim=saved.save_optim,
             checkpoint_model=checkpoint_model,
         )
         if ckpt_format in ('torch_dist', 'fsdp_dtensor') and state_dict is not None
@@ -3315,7 +3283,8 @@ def load_checkpoint(
         # Whether the checkpoint holds optimizer state follows its saved checkpoint section (the
         # saved arguments only without one), as the optimizer load template below does.
         holds_optimizer = _saved_checkpoint_policy(
-            checkpoint_config, checkpoint_state.get('args') or types.SimpleNamespace()
+            checkpoint_config,
+            checkpoint_state.get('args') or types.SimpleNamespace(),
         ).save_optim
         loading_optimizer = (
             optimizer is not None
@@ -3627,7 +3596,11 @@ def load_checkpoint(
                 gen_sd_rng_state = get_rng_state(
                     load_format, tp_group, pp_group, dp_cp_group=dp_cp_group, dp_group=dp_group
                 )
-        if restore_training_state and (not finetune or gpt_compat_load_optim) and load_optim:
+        if (
+            restore_training_state
+            and (not finetune or gpt_compat_load_optim)
+            and load_optim
+        ):
             gen_sd_optim = optimizer
             if not finetune:
                 gen_sd_opt_param_scheduler = opt_param_scheduler
@@ -3776,9 +3749,7 @@ def load_checkpoint(
     if ckpt_train_state is not None:
         num_floating_point_operations_so_far = ckpt_train_state.num_floating_point_operations_so_far
     else:
-        num_floating_point_operations_so_far = state_dict.get(
-            'num_floating_point_operations_so_far', 0
-        )
+        num_floating_point_operations_so_far = state_dict.get('num_floating_point_operations_so_far', 0)
 
     # Check arguments.
     if ('args' in state_dict or checkpoint_config) and not finetune:
@@ -3800,9 +3771,7 @@ def load_checkpoint(
     if restore_training_state and current_train_state is not None:
         # Iteration can be reset for release/finetune loads independently of saved counters.
         current_train_state.iteration = iteration
-        current_train_state.num_floating_point_operations_so_far = (
-            num_floating_point_operations_so_far
-        )
+        current_train_state.num_floating_point_operations_so_far = num_floating_point_operations_so_far
 
         # Load samples trackers from checkpoint
         if not finetune:
@@ -3812,15 +3781,9 @@ def load_checkpoint(
                 current_train_state.consumed_valid_samples = ckpt_train_state.consumed_valid_samples
             elif 'args' in state_dict:
                 # Legacy format with mutable train state tracked through args.
-                current_train_state.consumed_train_samples = getattr(
-                    checkpoint_args, 'consumed_train_samples', 0
-                )
-                current_train_state.skipped_train_samples = getattr(
-                    checkpoint_args, 'skipped_train_samples', 0
-                )
-                current_train_state.consumed_valid_samples = getattr(
-                    checkpoint_args, 'consumed_valid_samples', 0
-                )
+                current_train_state.consumed_train_samples = getattr(checkpoint_args, 'consumed_train_samples', 0)
+                current_train_state.skipped_train_samples = getattr(checkpoint_args, 'skipped_train_samples', 0)
+                current_train_state.consumed_valid_samples = getattr(checkpoint_args, 'consumed_valid_samples', 0)
             else:
                 print_rank_0('could not find runtime training state in the checkpoint ...')
 
@@ -3829,9 +3792,7 @@ def load_checkpoint(
     # GBS-match check applies only when adopting this checkpoint's own args (not a finetune load).
     if restore_training_state and override_ckpt_iteration is not None:
         if 'args' in state_dict and not finetune:
-            saved_train = (
-                checkpoint_config.get('train', {}) if checkpoint_config is not None else {}
-            )
+            saved_train = checkpoint_config.get('train', {}) if checkpoint_config is not None else {}
             ckpt_global_batch_size = saved_train.get(
                 'global_batch_size', getattr(state_dict['args'], 'global_batch_size', None)
             )
