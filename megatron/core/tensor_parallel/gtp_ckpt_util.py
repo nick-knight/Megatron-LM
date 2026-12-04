@@ -8,6 +8,16 @@ from megatron.core.dist_checkpointing.mapping import ReplicaId, ShardedTensor, S
 from megatron.core.transformer.utils import cat_with_oom_fallback
 
 
+class GTPSplitTensorFactory(ShardedTensorFactory):
+    """Canonical model splits with a legacy per-shard optimizer representation.
+
+    DistributedOptimizer reuses the canonical factory for fully-reshardable state.
+    Float16OptimizerWithFloat16Params must instead retain its historical GTP
+    optimizer shard keys/shapes. Keep that policy explicit rather than hiding
+    the parameter's identity from every optimizer.
+    """
+
+
 def make_gtp_swiglu_sharded_factory(
     original_sh_ten: ShardedTensor,
     sharded_offsets: tuple,

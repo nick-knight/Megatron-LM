@@ -39,6 +39,7 @@ from megatron.core.ssm.ssm_inference import SSMDynamicInferenceMixin
 from megatron.core.ssm.utils import _validate_dynamic_cp_head_geometry
 from megatron.core.tensor_parallel import get_cuda_rng_tracker
 from megatron.core.tensor_parallel.gtp_api import HAVE_GTP
+from megatron.core.tensor_parallel.gtp_ckpt_util import GTPSplitTensorFactory
 from megatron.core.transformer import TransformerConfig
 from megatron.core.transformer.module import (
     MegatronModule,
@@ -1918,7 +1919,7 @@ def _gtp_split_tensor_factory(
         # Pad rows share MXFP8 scaling blocks with real rows, so they must not hold garbage.
         merged = torch.empty(
             (local_rows,) + trailing_shape,
-            dtype=orig_sh_ten_no_data.dtype,
+            dtype=sub_state_dict[0].dtype,
             device=sub_state_dict[0].device,
         )
         if valid_rows:
@@ -1926,10 +1927,8 @@ def _gtp_split_tensor_factory(
         merged[valid_rows:].zero_()
         return merged
 
-    # A fresh view, so the optimizer's identity match against the live param (or against the
-    # ``_gtp_dequant_src`` backlink of a dequantized copy) does not pick up this factory; the
-    # optimizer keeps saving its per-shard GTP state (see _backfill_gtp_sharded_param_map).
-    data = orig_sh_ten.data.view_as(orig_sh_ten.data)
-    return ShardedTensorFactory(
-        orig_sh_ten.key, data, sh_ten_build_fn, sh_ten_merge_fn, orig_sh_ten.replica_id
+    # Preserve the parameter identity (including a converted FP8 payload's registered ID).
+    # The legacy Float16 optimizer selects its per-shard layout explicitly in the backfill.
+    return GTPSplitTensorFactory(
+        orig_sh_ten.key, orig_sh_ten.data, sh_ten_build_fn, sh_ten_merge_fn, orig_sh_ten.replica_id
     )
