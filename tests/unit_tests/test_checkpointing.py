@@ -2622,7 +2622,7 @@ def test_the_fsdp_dtensor_reader_follows_the_train_state_tracker(
 
 
 @pytest.mark.parametrize("mismatch", ["none", "sites", "within_site"])
-def test_site_resume_agreement(mismatch):
+def test_site_resume_agreement(mismatch, monkeypatch):
     from megatron.training import checkpointing
 
     Utils.initialize_distributed()
@@ -2633,6 +2633,7 @@ def test_site_resume_agreement(mismatch):
         dist.new_group(ranks=list(range(start, start + group_size))) for start in (0, group_size)
     ]
     group = groups[Utils.rank // group_size]
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: group)
     iteration = 3
     if mismatch == "sites" and Utils.rank >= group_size:
         iteration = 7
@@ -2661,6 +2662,7 @@ def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args,
     args.load = "unused"
     args.ckpt_format = "torch_dist"
     args.auto_detect_ckpt_format = True
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: group)
     monkeypatch.setattr(checkpointing, "get_args", lambda: args)
     monkeypatch.setattr(
         checkpointing, "_default_site_checkpoint_groups", lambda *a, **kw: (group, None)
@@ -2698,7 +2700,8 @@ def test_ckpt_step_overrides_newer_nonpersistent_checkpoint(monkeypatch, request
     loaded_iteration = mock.Mock()
     monkeypatch.setattr(checkpointing, "set_loaded_iteration", loaded_iteration)
 
-    checkpointing._load_base_checkpoint("checkpoint_root", args, rank0=True)
+    checkpoint = sync_checkpoint_config(args)
+    checkpointing._load_base_checkpoint("checkpoint_root", args, rank0=True, checkpoint=checkpoint)
     persistent_load.assert_called_once()
     nonpersistent_load.assert_not_called()
     loaded_iteration.assert_called_once_with(requested_step)
