@@ -825,6 +825,7 @@ KERNELS: Tuple[KernelEntry, ...] = (
             "tests/unit_tests/optimizer/test_grad_norm_gtp_invariance.py",
             "tests/unit_tests/test_layer_wise_optimizer.py",
             "tests/unit_tests/distributed/mfsdp_v2/test_mcore_muon.py",
+            "tests/unit_tests/data/test_downsampling.py",
             "tests/unit_tests/dist_checkpointing/test_optimizer.py",
         ),
         kind="external-lib",
