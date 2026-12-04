@@ -78,37 +78,65 @@ def build_sequences_per_dataset(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('--data-path', nargs='*', default=None,
-                       help='The weight and prefix list for a set of train, validation, and test'
-                       'datasets which split according to --split. The accepted formats are: '
-                       '(1) a single prefix, '
-                       '(2) a list of weight prefix pairs e.g. weight1 prefix1 weight2 prefix2, '
-                       '(3) a list of prefixes e.g. prefix1 prefix2. '
-                       'For (3), weights are inferred from the lengths of the contributing datasets. '
-                       'This argument is exclusive to the other independent --*-data-path arguments.')
-    parser.add_argument('--train-data-path', nargs='*', default=None,
-                       help="The weight and prefix list for an independent train dataset. "
-                       "Also accepts weight prefix downsampling-probability triples. "
-                       "Counts always describe the complete sources.")
-    parser.add_argument('--valid-data-path', nargs='*', default=None,
-                       help='The weight and prefix list for an independent validation dataset. '
-                       'Follows the same pattern rules as --data-path.')
-    parser.add_argument('--test-data-path', nargs='*', default=None,
-                       help='The weight and prefix list for an independent test dataset. '
-                       'Follows the same pattern rules as --data-path.')
-    parser.add_argument('--data-args-path', type=str, default=None,
-                       help='Path to data-args. Instead of feeding `--data-path` '
-                       'with weighted dataset, we pass in a file path from which '
-                       'we read that argument. This is useful when the list of data is '
-                       'too big.')
-    parser.add_argument('--per-split-data-args-path', type=str, default=None,
-                       help='Path to per-split-data-args. Instead of feeding '
-                       '`--(train|valid|test)-data-path` with weighted dataset, '
-                       'we pass in a file path from which we read those arguments. '
-                       'This is useful when the list of data is too big. Format is a '
-                       'json file with `train`, `valid`, `test` keys')
-    parser.add_argument('--per-dataset-sequences-path', type=str, required=True,
-                       help='Path to the output json file with the sequences per dataset.')
+    parser.add_argument(
+        '--data-path',
+        nargs='*',
+        default=None,
+        help='The weight and prefix list for a set of train, validation, and test'
+        'datasets which split according to --split. The accepted formats are: '
+        '(1) a single prefix, '
+        '(2) a list of weight prefix pairs e.g. weight1 prefix1 weight2 prefix2, '
+        '(3) a list of prefixes e.g. prefix1 prefix2. '
+        'For (3), weights are inferred from the lengths of the contributing datasets. '
+        'This argument is exclusive to the other independent --*-data-path arguments.',
+    )
+    parser.add_argument(
+        '--train-data-path',
+        nargs='*',
+        default=None,
+        help="The weight and prefix list for an independent train dataset. "
+        "Also accepts weight prefix downsampling-probability triples. "
+        "Counts always describe the complete sources.",
+    )
+    parser.add_argument(
+        '--valid-data-path',
+        nargs='*',
+        default=None,
+        help='The weight and prefix list for an independent validation dataset. '
+        'Follows the same pattern rules as --data-path.',
+    )
+    parser.add_argument(
+        '--test-data-path',
+        nargs='*',
+        default=None,
+        help='The weight and prefix list for an independent test dataset. '
+        'Follows the same pattern rules as --data-path.',
+    )
+    parser.add_argument(
+        '--data-args-path',
+        type=str,
+        default=None,
+        help='Path to data-args. Instead of feeding `--data-path` '
+        'with weighted dataset, we pass in a file path from which '
+        'we read that argument. This is useful when the list of data is '
+        'too big.',
+    )
+    parser.add_argument(
+        '--per-split-data-args-path',
+        type=str,
+        default=None,
+        help='Path to per-split-data-args. Instead of feeding '
+        '`--(train|valid|test)-data-path` with weighted dataset, '
+        'we pass in a file path from which we read those arguments. '
+        'This is useful when the list of data is too big. Format is a '
+        'json file with `train`, `valid`, `test` keys',
+    )
+    parser.add_argument(
+        '--per-dataset-sequences-path',
+        type=str,
+        required=True,
+        help='Path to the output json file with the sequences per dataset.',
+    )
     args = parser.parse_args()
 
     sequence_count_dict = build_sequences_per_dataset(args)
