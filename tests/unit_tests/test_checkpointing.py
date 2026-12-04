@@ -80,7 +80,9 @@ def test_site_checkpoint_rejects_unsupported_format(monkeypatch, ckpt_format, lo
 
     monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: object())
     args = SimpleNamespace(ckpt_format=ckpt_format, auto_detect_ckpt_format=True)
-    with pytest.raises(ValueError, match="--site-id checkpointing requires --ckpt-format torch_dist"):
+    with pytest.raises(
+        ValueError, match="--site-id checkpointing requires --ckpt-format torch_dist"
+    ):
         checkpointing._default_site_checkpoint_groups(args, None, None, loading=loading)
 
 
@@ -90,7 +92,9 @@ def test_site_checkpoint_selects_local_parallelization_group(monkeypatch):
     site_group, dp_group, expert_group = object(), object(), object()
     monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: site_group)
     monkeypatch.setattr(checkpointing.mpu, "get_site_data_parallel_group", lambda **_: dp_group)
-    monkeypatch.setattr(checkpointing.mpu, "get_site_expert_data_parallel_group", lambda: expert_group)
+    monkeypatch.setattr(
+        checkpointing.mpu, "get_site_expert_data_parallel_group", lambda: expert_group
+    )
     args = SimpleNamespace(
         ckpt_format="torch_dist",
         ckpt_fully_parallel_save_process_group="dp",
