@@ -290,6 +290,9 @@ def test_distributed_initialization_prefers_config_to_args(
         run_config.ddp = TorchFullyShardedDataParallelConfig()
     elif mode == 'mfsdp':
         run_config.ddp.use_megatron_fsdp = True
+    elif mode == 'training':
+        # Reuse the existing matrix to exercise both optimizer-locality policies.
+        run_config.ddp.use_distributed_optimizer = dist_ag
     monkeypatch.setattr(initialize, 'get_run_config', lambda: current_config)
     monkeypatch.setattr(initialize, "get_args", lambda: args)
     monkeypatch.setattr(initialize, "print_rank_0", Mock())
@@ -330,7 +333,10 @@ def test_distributed_initialization_prefers_config_to_args(
     assert device_calls.mock_calls == bind + [call.set_device(expected_device)]
     force_init.assert_called_once_with(torch.device(f"cuda:{expected_device}"))
     init_sites.assert_called_once_with(
-        0, require_complete_optimizer_instances=mode in ('torch_fsdp', 'mfsdp')
+        0,
+        require_complete_optimizer_instances=(
+            mode in ('torch_fsdp', 'mfsdp') or (mode == 'training' and dist_ag)
+        ),
     )
     init_pg.assert_called_once_with(
         backend="gloo", store=store, world_size=4, rank=0, timeout=timedelta(minutes=37)
