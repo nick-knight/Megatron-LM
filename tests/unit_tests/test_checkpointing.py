@@ -73,6 +73,105 @@ from tests.unit_tests.test_utilities import Utils, sync_checkpoint_config
 pytestmark = pytest.mark.usefixtures("run_config")
 
 
+@pytest.mark.parametrize("mismatch", ["none", "sites", "within_site"])
+def test_site_resume_agreement(mismatch, monkeypatch):
+    from megatron.training import checkpointing
+
+    Utils.initialize_distributed()
+    if Utils.world_size < 4 or Utils.world_size % 2:
+        pytest.skip("Requires two equal checkpoint domains")
+    group_size = Utils.world_size // 2
+    groups = [
+        dist.new_group(ranks=list(range(start, start + group_size))) for start in (0, group_size)
+    ]
+    group = groups[Utils.rank // group_size]
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: group)
+    iteration = 3
+    if mismatch == "sites" and Utils.rank >= group_size:
+        iteration = 7
+    elif mismatch == "within_site" and Utils.rank == 1:
+        iteration = 7
+
+    if mismatch == "none":
+        checkpointing._validate_site_resume_agreement(group, "selection", (iteration, False))
+    else:
+        with pytest.raises(RuntimeError, match="use --ckpt-step"):
+            checkpointing._validate_site_resume_agreement(group, "selection", (iteration, False))
+
+
+def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args, monkeypatch):
+    from megatron.training import checkpointing
+
+    Utils.initialize_distributed()
+    if Utils.world_size < 4 or Utils.world_size % 2:
+        pytest.skip("Requires two equal checkpoint domains")
+    group_size = Utils.world_size // 2
+    groups = [
+        dist.new_group(ranks=list(range(start, start + group_size))) for start in (0, group_size)
+    ]
+    group = groups[Utils.rank // group_size]
+    args = create_ckpt_load_args
+    args.load = "unused"
+    args.ckpt_format = "torch_dist"
+    args.auto_detect_ckpt_format = True
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: group)
+    monkeypatch.setattr(checkpointing, "get_args", lambda: args)
+    monkeypatch.setattr(
+        checkpointing, "_default_site_checkpoint_groups", lambda *a, **kw: (group, None)
+    )
+    ckpt_type = CheckpointType.GLOBAL if Utils.rank < group_size else CheckpointType.LEGACY
+    monkeypatch.setattr(
+        checkpointing,
+        "_load_base_checkpoint",
+        mock.Mock(return_value=({}, "unused", False, ckpt_type)),
+    )
+
+    with pytest.raises(RuntimeError, match="same checkpoint format and iteration"):
+        load_checkpoint([], None, None)
+
+
+def test_explicit_checkpoint_domain_does_not_require_site_agreement(monkeypatch):
+    from megatron.training import checkpointing
+
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: None)
+    monkeypatch.setattr(checkpointing.torch.distributed, "is_initialized", lambda: True)
+
+    def unexpected_collective(*args, **kwargs):
+        pytest.fail("Independent checkpoint domains must not enter a world collective")
+
+    monkeypatch.setattr(checkpointing.torch.distributed, "all_gather_object", unexpected_collective)
+    checkpointing._validate_site_resume_agreement(object(), "selection", (3, False))
+
+
+@pytest.mark.parametrize("requested_step", [0, 100])
+def test_ckpt_step_overrides_newer_nonpersistent_checkpoint(monkeypatch, requested_step):
+    from megatron.training import checkpointing
+
+    args = SimpleNamespace(
+        non_persistent_global_ckpt_dir=None,
+        non_persistent_ckpt_type="global",
+        ckpt_step=requested_step,
+        exit_on_missing_checkpoint=True,
+    )
+    monkeypatch.setattr(checkpointing, "_get_non_persistent_iteration", lambda *a, **kw: 101)
+    monkeypatch.setattr(checkpointing, "file_exists", lambda *a: False)
+    monkeypatch.setattr(checkpointing.maybe_msc.os.path, "isfile", lambda *a: True)
+    monkeypatch.setattr(checkpointing, "read_metadata", lambda *a, **kw: (100, False))
+    monkeypatch.setattr(checkpointing, "_get_checkpoint_format", lambda *a, **kw: "torch_dist")
+    persistent_load = mock.Mock(return_value=({}, "checkpoint", False, CheckpointType.GLOBAL))
+    nonpersistent_load = mock.Mock()
+    monkeypatch.setattr(checkpointing, "_load_global_dist_base_checkpoint", persistent_load)
+    monkeypatch.setattr(checkpointing, "_load_non_persistent_base_checkpoint", nonpersistent_load)
+    loaded_iteration = mock.Mock()
+    monkeypatch.setattr(checkpointing, "set_loaded_iteration", loaded_iteration)
+
+    checkpoint = sync_checkpoint_config(args)
+    checkpointing._load_base_checkpoint("checkpoint_root", args, rank0=True, checkpoint=checkpoint)
+    persistent_load.assert_called_once()
+    nonpersistent_load.assert_not_called()
+    loaded_iteration.assert_called_once_with(requested_step)
+
+
 @pytest.mark.parametrize("ckpt_args", [None, SimpleNamespace()])
 def test_model_only_checkpoint_does_not_trigger_gpt_hybrid_interop(ckpt_args):
     """Missing checkpoint args do not identify a model-only checkpoint as GPT."""
@@ -1214,7 +1313,9 @@ def test_independent_training_checkpoint_domains(
                 pytest.fail(f"Checkpoint domain did not finish independently: {path.name}")
             time.sleep(0.1)
 
-    if domain_id == 1:
+    # Explicit domains remain independently callable. Registered sites instead
+    # restore one shared step and enter the resume agreement together.
+    if domain_id == 1 and not automatic_site_id:
         wait_for(first_done)
 
     checkpoint_dir = tmp_path_dist_ckpt / f"training_domain_{fully_parallel}_{domain_id}"
@@ -1260,7 +1361,7 @@ def test_independent_training_checkpoint_domains(
         parameter.data.fill_(domain_id + 1)
     torch.manual_seed(1000 + Utils.rank)
     expected_rng = torch.get_rng_state().clone()
-    iteration = 3 if domain_id == 0 else 7
+    iteration = 3 if automatic_site_id or domain_id == 0 else 7
     data_iterator = SimpleNamespace(
         iterable=SimpleNamespace(save_state=lambda: {"rank": Utils.rank, "iteration": iteration})
     )
@@ -1307,7 +1408,7 @@ def test_independent_training_checkpoint_domains(
 
     if local_rank == 0:
         (first_done if domain_id == 0 else second_done).touch()
-    if domain_id == 0:
+    if domain_id == 0 and not automatic_site_id:
         wait_for(second_done)
 
 
