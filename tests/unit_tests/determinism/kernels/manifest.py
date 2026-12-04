@@ -825,6 +825,7 @@ KERNELS: Tuple[KernelEntry, ...] = (
             "tests/unit_tests/optimizer/test_grad_norm_gtp_invariance.py",
             "tests/unit_tests/test_layer_wise_optimizer.py",
             "tests/unit_tests/distributed/mfsdp_v2/test_mcore_muon.py",
+            "tests/unit_tests/dist_checkpointing/test_optimizer.py",
         ),
         kind="external-lib",
         notes="multi_tensor l2norm / scale (TE, apex or local fallback) and fused Adam; "
@@ -1065,7 +1066,11 @@ KERNELS: Tuple[KernelEntry, ...] = (
             "megatron/core/ssm/gated_delta_product.py",
             "megatron/core/ssm/context_parallel/gdp_cudnn.py",
         ),
-        tests=(K + "test_ssm_kernels.py", R + 'test_ssm_replay.py'),
+        tests=(
+            K + "test_ssm_kernels.py",
+            R + 'test_ssm_replay.py',
+            "tests/unit_tests/dist_checkpointing/test_optimizer.py",
+        ),
         kind="dispatch",
         notes="Dispatches FLA chunk_gated_delta_product / l2_norm, causal_conv1d and the Megatron "
         "GDP forks (chunk_gated_delta_product_varlen, fused_recurrent_gated_delta_rule_update), all "
@@ -1075,7 +1080,8 @@ KERNELS: Tuple[KernelEntry, ...] = (
         "as outputs. cuDNN GDP CP=1 and packed CP=4 replay the training output and all five input "
         "gradients through the real dispatch, including CP summaries and saved-context reuse. "
         "Runtime chunkwise full-head gating and headwise helper convolution/collectives "
-        "are replayed in runtime/test_ssm_replay.py.",
+        "are replayed in runtime/test_ssm_replay.py. Checkpoint-only identity/dtype changes are "
+        "covered by the exact BF16-model/FP32-optimizer native roundtrip in test_optimizer.py.",
     ),
     KernelEntry(
         name="rope_dispatch",
