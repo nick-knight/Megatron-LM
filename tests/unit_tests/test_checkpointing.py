@@ -110,6 +110,19 @@ def test_site_checkpoint_selects_local_parallelization_group(monkeypatch):
     )
 
 
+def test_explicit_checkpoint_domain_does_not_require_site_agreement(monkeypatch):
+    from megatron.training import checkpointing
+
+    monkeypatch.setattr(checkpointing.mpu, "get_site_group", lambda **_: None)
+    monkeypatch.setattr(checkpointing.torch.distributed, "is_initialized", lambda: True)
+
+    def unexpected_collective(*args, **kwargs):
+        pytest.fail("Independent checkpoint domains must not enter a world collective")
+
+    monkeypatch.setattr(checkpointing.torch.distributed, "all_gather_object", unexpected_collective)
+    checkpointing._validate_site_resume_agreement(object(), "selection", (3, False))
+
+
 @pytest.mark.parametrize("ckpt_args", [None, SimpleNamespace()])
 def test_model_only_checkpoint_does_not_trigger_gpt_hybrid_interop(ckpt_args):
     """Missing checkpoint args do not identify a model-only checkpoint as GPT."""
@@ -1251,7 +1264,9 @@ def test_independent_training_checkpoint_domains(
                 pytest.fail(f"Checkpoint domain did not finish independently: {path.name}")
             time.sleep(0.1)
 
-    if domain_id == 1:
+    # Explicit domains remain independently callable. Registered sites instead
+    # restore one shared step and enter the resume agreement together.
+    if domain_id == 1 and not automatic_site_id:
         wait_for(first_done)
 
     checkpoint_dir = tmp_path_dist_ckpt / f"training_domain_{fully_parallel}_{domain_id}"
@@ -1297,7 +1312,7 @@ def test_independent_training_checkpoint_domains(
         parameter.data.fill_(domain_id + 1)
     torch.manual_seed(1000 + Utils.rank)
     expected_rng = torch.get_rng_state().clone()
-    iteration = 3 if domain_id == 0 else 7
+    iteration = 3 if automatic_site_id or domain_id == 0 else 7
     data_iterator = SimpleNamespace(
         iterable=SimpleNamespace(save_state=lambda: {"rank": Utils.rank, "iteration": iteration})
     )
@@ -1344,7 +1359,7 @@ def test_independent_training_checkpoint_domains(
 
     if local_rank == 0:
         (first_done if domain_id == 0 else second_done).touch()
-    if domain_id == 0:
+    if domain_id == 0 and not automatic_site_id:
         wait_for(second_done)
 
 
