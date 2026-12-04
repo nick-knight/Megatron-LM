@@ -82,8 +82,7 @@ def test_site_resume_agreement(mismatch):
         pytest.skip("Requires two equal checkpoint domains")
     group_size = Utils.world_size // 2
     groups = [
-        dist.new_group(ranks=list(range(start, start + group_size)))
-        for start in (0, group_size)
+        dist.new_group(ranks=list(range(start, start + group_size))) for start in (0, group_size)
     ]
     group = groups[Utils.rank // group_size]
     iteration = 3
@@ -96,9 +95,7 @@ def test_site_resume_agreement(mismatch):
         checkpointing._validate_site_resume_agreement(group, "selection", (iteration, False))
     else:
         with pytest.raises(RuntimeError, match="use --ckpt-step"):
-            checkpointing._validate_site_resume_agreement(
-                group, "selection", (iteration, False)
-            )
+            checkpointing._validate_site_resume_agreement(group, "selection", (iteration, False))
 
 
 def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args, monkeypatch):
@@ -109,8 +106,7 @@ def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args,
         pytest.skip("Requires two equal checkpoint domains")
     group_size = Utils.world_size // 2
     groups = [
-        dist.new_group(ranks=list(range(start, start + group_size)))
-        for start in (0, group_size)
+        dist.new_group(ranks=list(range(start, start + group_size))) for start in (0, group_size)
     ]
     group = groups[Utils.rank // group_size]
     args = create_ckpt_load_args
@@ -119,9 +115,7 @@ def test_site_load_detects_format_mismatch_before_loading(create_ckpt_load_args,
     args.auto_detect_ckpt_format = True
     monkeypatch.setattr(checkpointing, "get_args", lambda: args)
     monkeypatch.setattr(
-        checkpointing,
-        "_default_site_checkpoint_groups",
-        lambda *a, **kw: (group, None),
+        checkpointing, "_default_site_checkpoint_groups", lambda *a, **kw: (group, None)
     )
     ckpt_type = CheckpointType.GLOBAL if Utils.rank < group_size else CheckpointType.LEGACY
     monkeypatch.setattr(
