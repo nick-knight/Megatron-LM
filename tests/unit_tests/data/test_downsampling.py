@@ -31,10 +31,7 @@ from megatron.core.datasets.gpt_fim_dataset import GPTFIMDataset
 from megatron.core.datasets.megatron_dataset import MegatronDataset
 from megatron.core.datasets.utils import Split, compile_helpers, get_blend_from_list
 from megatron.core.tokenizers import MegatronTokenizer
-from megatron.training.argument_utils import (
-    core_gpt_dataset_config_from_args,
-    gpt_data_config_from_args,
-)
+from megatron.training.argument_utils import gpt_data_config_from_args
 from megatron.training.arguments import add_megatron_arguments
 from megatron.training.utils import get_blend_and_blend_per_split
 
@@ -558,13 +555,12 @@ def test_legacy_namespace_without_new_options_remains_supported():
 
 
 def test_cache_and_training_factory_share_downsampling_config(tokenizer, monkeypatch):
-    from megatron.training import argument_utils
     from tools import prepare_cache
 
     args = _native_args("--train-data-down-sampling-seed", "9876")
     args.data_parallel_size = 1
-    monkeypatch.setattr(argument_utils, "build_tokenizer", lambda _args: tokenizer)
-    train = core_gpt_dataset_config_from_args(args, tokenizer=tokenizer)
+    monkeypatch.setattr(prepare_cache, "build_tokenizer", lambda _args: tokenizer)
+    train = gpt_data_config_from_args(args).dataset
     cache = prepare_cache.core_gpt_dataset_config_from_args(args)
     assert train.train_data_down_sampling_seed == cache.train_data_down_sampling_seed == 9876
     assert train.blend_per_split == cache.blend_per_split
