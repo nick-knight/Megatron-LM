@@ -1111,7 +1111,10 @@ def gpt_data_config_from_args(args: Namespace) -> DataConfig:
         train_blend is not None
         and len(train_blend) == 3
         and any(probability < 1.0 for probability in train_blend[2])
-        and (getattr(args, "logits_save_dir", None) or getattr(args, "logits_load_dir", None))
+        and (
+            getattr(args, "logits_save_directory", None)
+            or getattr(args, "logits_load_directory", None)
+        )
     ):
         raise ValueError("Cached-logit distillation does not support training downsampling")
     has_source = blend is not None or (blend_per_split is not None and any(blend_per_split))
