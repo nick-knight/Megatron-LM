@@ -14,6 +14,9 @@ import torch
 
 from megatron.core import mpu, tensor_parallel, tuning
 from megatron.core._rank_utils import safe_get_rank, safe_get_world_size
+from megatron.core.distributed.torch_fully_sharded_data_parallel_config import (
+    TorchFullyShardedDataParallelConfig,
+)
 from megatron.core.fusions.fused_bias_dropout import bias_dropout_add_fused_train
 from megatron.core.fusions.fused_bias_geglu import bias_geglu
 from megatron.core.fusions.fused_bias_gelu import bias_gelu
@@ -536,6 +539,7 @@ def _initialize_distributed(get_embedding_ranks, get_position_embedding_ranks, s
     # Set the tensor model-parallel, pipeline model-parallel, and
     # data-parallel communicators.
     # (skipped when caller owns model-parallel setup)
+    pg_collection = None
     if device_count > 0 and not skip_model_parallel_init:
         if mpu.model_parallel_is_initialized():
             if cfg.dist.create_separate_param_all_gather_groups:
@@ -594,7 +598,19 @@ def _initialize_distributed(get_embedding_ranks, get_position_embedding_ranks, s
                 f"> initialized pipeline model parallel with size "
                 f"{mpu.get_pipeline_model_parallel_world_size()}"
             )
-            return pg_collection
+
+    # Every rank participates so mixed --site-id opt-in is rejected collectively.
+    # When all IDs are absent, no site groups or locality checks are created.
+    site_ddp_config = getattr(cfg, 'ddp', None)
+    mpu.initialize_site_parallel(
+        getattr(args, 'site_id', None),
+        require_complete_optimizer_instances=(
+            getattr(site_ddp_config, 'use_distributed_optimizer', False)
+            or getattr(site_ddp_config, 'use_megatron_fsdp', False)
+            or isinstance(site_ddp_config, TorchFullyShardedDataParallelConfig)
+        ),
+    )
+    return pg_collection
 
 
 def _init_autoresume():
