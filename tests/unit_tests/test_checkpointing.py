@@ -2692,7 +2692,7 @@ def test_ckpt_step_overrides_newer_nonpersistent_checkpoint(monkeypatch, request
     monkeypatch.setattr(checkpointing, "file_exists", lambda *a: False)
     monkeypatch.setattr(checkpointing.maybe_msc.os.path, "isfile", lambda *a: True)
     monkeypatch.setattr(checkpointing, "read_metadata", lambda *a, **kw: (100, False))
-    monkeypatch.setattr(checkpointing, "_get_checkpoint_format", lambda *a: "torch_dist")
+    monkeypatch.setattr(checkpointing, "_get_checkpoint_format", lambda *a, **kw: "torch_dist")
     persistent_load = mock.Mock(return_value=({}, "checkpoint", False, CheckpointType.GLOBAL))
     nonpersistent_load = mock.Mock()
     monkeypatch.setattr(checkpointing, "_load_global_dist_base_checkpoint", persistent_load)
