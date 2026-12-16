@@ -30,7 +30,11 @@ from megatron.training.argument_utils import (
     pretrain_cfg_container_from_args,
     resolve_tokenizer_vocab_size,
 )
-from megatron.training.config import DistributedInitConfig
+from megatron.training.config import (
+    DistributedInitConfig,
+    InferenceConfigContainer,
+    InferenceSetupConfig,
+)
 from megatron.training.config.training_config import TokenizerConfig, ValidationConfig
 from megatron.training.models import (
     BertModelConfig,
@@ -128,6 +132,22 @@ def test_model_vocab_size(vocab_size, pad, expected):
         assert model_vocab_size(**kwargs) == expected
 
 
+@pytest.mark.parametrize("yaml_cfg", [None, "model.yaml"])
+def test_site_args_use_cli_and_yaml_validation_paths(monkeypatch, yaml_cfg):
+    args = Namespace(
+        use_checkpoint_args=False, yaml_cfg=yaml_cfg, site_id=0, dynamic_context_parallel=True
+    )
+    monkeypatch.setattr(arguments, "parse_args", Mock(return_value=args))
+    validator = Mock(side_effect=RuntimeError("shared argument validator"))
+    if yaml_cfg is None:
+        monkeypatch.setattr(arguments, "validate_args", validator)
+    else:
+        monkeypatch.setattr("megatron.training.yaml_arguments.validate_yaml", validator)
+    with pytest.raises(RuntimeError, match="shared argument validator"):
+        arguments.parse_and_validate_args()
+    validator.assert_called_once_with(args, {})
+
+
 @pytest.mark.parametrize("adapter", [gpt_config_from_args, hybrid_config_from_args])
 @pytest.mark.parametrize(
     "overrides", [None, "overlap.yaml", {"qkv_fprop": {"method": "ring_exchange"}}]
@@ -208,6 +228,7 @@ def test_tp_user_buffers_use_config_and_explicit_batch_shape(
     initialize_ub.assert_called_once_with(**expected)
 
 
+@pytest.mark.parametrize('mode', ['training', 'inference', 'torch_fsdp', 'mfsdp'])
 @pytest.mark.parametrize("dist_ag", [False, True])
 @pytest.mark.parametrize("ag_source", ["config", "cli"])
 @pytest.mark.parametrize(
@@ -220,7 +241,7 @@ def test_tp_user_buffers_use_config_and_explicit_batch_shape(
     ],
 )
 def test_distributed_initialization_prefers_config_to_args(
-    monkeypatch, run_config, dist_ag, ag_source, external_mapping, bind_to_numa_node
+    monkeypatch, run_config, dist_ag, ag_source, external_mapping, bind_to_numa_node, mode
 ):
     parser = ArgumentParser()
     arguments.add_megatron_arguments(parser)
@@ -233,6 +254,7 @@ def test_distributed_initialization_prefers_config_to_args(
     args.gtp_remat_num_sequence_shards = 1
     args.virtual_pipeline_model_parallel_size = None
     args.expert_tensor_parallel_size = 1
+    args.site_id = 0
     original_args = vars(args).copy()
     # Keep the legacy defaults different so an accidental args read is detected.
     monkeypatch.setenv("WORLD_SIZE", "4")
@@ -256,6 +278,22 @@ def test_distributed_initialization_prefers_config_to_args(
     if external_mapping is not None:
         run_config.dist.external_gpu_device_mapping = external_mapping
     run_config.dist.bind_to_gpu_numa_node = bind_to_numa_node
+    current_config = run_config
+    if mode == 'inference':
+        current_config = InferenceConfigContainer(
+            model=run_config.model,
+            checkpoint=run_config.checkpoint,
+            inference=InferenceSetupConfig(),
+            dist=run_config.dist,
+        )
+    elif mode == 'torch_fsdp':
+        run_config.ddp = TorchFullyShardedDataParallelConfig()
+    elif mode == 'mfsdp':
+        run_config.ddp.use_megatron_fsdp = True
+    elif mode == 'training':
+        # Reuse the existing matrix to exercise both optimizer-locality policies.
+        run_config.ddp.use_distributed_optimizer = dist_ag
+    monkeypatch.setattr(initialize, 'get_run_config', lambda: current_config)
     monkeypatch.setattr(initialize, "get_args", lambda: args)
     monkeypatch.setattr(initialize, "print_rank_0", Mock())
     monkeypatch.setattr(initialize.torch.cuda, "device_count", lambda: 2)
@@ -273,6 +311,8 @@ def test_distributed_initialization_prefers_config_to_args(
     monkeypatch.setattr(initialize.inprocess_restart, "maybe_force_nccl_backend_init", force_init)
     monkeypatch.setattr(initialize.mpu, "model_parallel_is_initialized", lambda: False)
     monkeypatch.setattr(initialize.mpu, "initialize_model_parallel", init_mpu)
+    init_sites = Mock()
+    monkeypatch.setattr(initialize.mpu, 'initialize_site_parallel', init_sites)
     for name in (
         "get_tensor_model_parallel_world_size",
         "get_pipeline_model_parallel_world_size",
@@ -292,6 +332,12 @@ def test_distributed_initialization_prefers_config_to_args(
     bind = [call.bind(expected_device, 0)] if bind_to_numa_node else []
     assert device_calls.mock_calls == bind + [call.set_device(expected_device)]
     force_init.assert_called_once_with(torch.device(f"cuda:{expected_device}"))
+    init_sites.assert_called_once_with(
+        0,
+        require_complete_optimizer_instances=(
+            mode in ('torch_fsdp', 'mfsdp') or (mode == 'training' and dist_ag)
+        ),
+    )
     init_pg.assert_called_once_with(
         backend="gloo", store=store, world_size=4, rank=0, timeout=timedelta(minutes=37)
     )
